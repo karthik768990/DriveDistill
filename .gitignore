@@ -1,0 +1,41 @@
+# Python environments, bytecode, and tooling
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage*
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Local configuration, editors, and operating-system files
+.env
+.env.*
+!.env.example
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Pipeline outputs and downloaded ML artifacts (do not push to GitHub)
+data/
+teacher_out/
+student_adapter/
+logs/
+runs/
+wandb/
+.cache/
+*.log
+*.pt
+*.pth
+*.ckpt
+*.bin
+*.safetensors
+
+# Notebook and Colab runtime state
+.ipynb_checkpoints/
+/content/
