@@ -8,6 +8,7 @@ Only TRAIN-split samples (videos 1..70) are used.
 usage (Colab T4):
   python train_distill.py
 """
+import argparse
 import logging
 import random
 
@@ -23,7 +24,10 @@ from common import build_queries, encode, load_json, load_manifest, setup_loggin
 
 
 def main():
-    setup_logging("train.log")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--limit", type=int, default=0, help="smoke test: only N items, 1 epoch, logs to train_smoke.log, no save")
+    args = ap.parse_args()
+    setup_logging("train_smoke.log" if args.limit else "train.log")
     if not C.TEACHER_ANSWERS.exists():
         raise SystemExit("teacher_out/answers.json not found -> run extract_teacher.py (step 2) first.")
     dt = C.compute_dtype()
@@ -35,6 +39,8 @@ def main():
     answers = load_json(C.TEACHER_ANSWERS)
     items = [(m, qn) for m in manifest for qn in build_queries(m)
              if (C.TEACHER_FEATS / f"{m['id']}_{qn}.pt").exists()]
+    if args.limit:
+        items = items[:args.limit]
     logging.info("train samples=%d, (sample,query) items=%d", len(manifest), len(items))
 
     bnb = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True,
@@ -60,14 +66,16 @@ def main():
 
     params = [p for p in model.parameters() if p.requires_grad] + list(proj.parameters())
     opt = torch.optim.AdamW(params, lr=C.LR, weight_decay=0.0)
-    total_steps = C.EPOCHS * len(items) // C.GRAD_ACCUM
+    total_steps = (1 if args.limit else C.EPOCHS) * len(items) // C.GRAD_ACCUM
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=C.LR, total_steps=max(total_steps, 1),
                                                 pct_start=0.1, anneal_strategy="cos")
     scaler = torch.amp.GradScaler("cuda", enabled=(dt == torch.float16))
     step = 0
+    n_match = n_mismatch = 0
     model.train()
 
-    for ep in range(C.EPOCHS):
+    epochs = 1 if args.limit else C.EPOCHS
+    for ep in range(epochs):
         random.shuffle(items)
         for k, (rec, qn) in enumerate(items):
             t = torch.load(C.TEACHER_FEATS / f"{rec['id']}_{qn}.pt")
@@ -77,14 +85,22 @@ def main():
             inputs = {a: b.cuda() for a, b in inputs.items()}
             ids = inputs["input_ids"]
             T = ids.shape[1] - plen
-            assert torch.equal(ids[0, plen:].cpu(), t["ids"].long()), "tokenisation mismatch student vs teacher"
+            # Qwen3-VL (teacher) and Qwen2.5-VL (student) tokenizers can split the same answer text differently.
+            # If the answer token ids differ, resample the teacher hidden states along the token axis to T.
+            t_hidden = t["hidden"].float()                                   # [L, T_teacher, D]
+            if t_hidden.shape[1] == T and torch.equal(ids[0, plen:].cpu(), t["ids"].long()):
+                n_match += 1
+            else:
+                n_mismatch += 1
+                t_hidden = F.interpolate(t_hidden.transpose(1, 2), size=T, mode="linear",
+                                         align_corners=True).transpose(1, 2)
 
             with torch.autocast("cuda", dtype=dt):
                 out = model(**inputs, output_hidden_states=True, use_cache=False)
             feat_loss = 0.0
             for j, si in enumerate(s_idx):
                 s = proj[j](out.hidden_states[si][0, plen:].float())
-                tt = t["hidden"][j].cuda().float()
+                tt = t_hidden[j].cuda()
                 feat_loss = feat_loss + F.mse_loss(F.layer_norm(s, s.shape[-1:]), F.layer_norm(tt, tt.shape[-1:]))
             feat_loss = feat_loss / len(s_idx)
             ce = F.cross_entropy(out.logits[0, plen - 1:-1].float(), ids[0, plen:]) if C.W_CE > 0 else 0.0
@@ -104,10 +120,15 @@ def main():
                              ep, step, total_steps, float(loss), float(feat_loss),
                              float(ce) if C.W_CE > 0 else 0.0, opt.param_groups[0]["lr"])
 
+        if args.limit:
+            logging.info("smoke test done: exact=%d resampled=%d, peak GPU mem %.1f GB",
+                         n_match, n_mismatch, torch.cuda.max_memory_allocated() / 1e9)
+            return
         C.ADAPTER_DIR.mkdir(exist_ok=True)
         model.save_pretrained(C.ADAPTER_DIR)          # LoRA adapter only
         torch.save(proj.state_dict(), C.LOGS_DIR / "projector.pt")
-        logging.info("saved adapter after epoch %d -> %s", ep, C.ADAPTER_DIR)
+        logging.info("saved adapter after epoch %d -> %s | token alignment so far: exact=%d resampled=%d",
+                     ep, C.ADAPTER_DIR, n_match, n_mismatch)
 
 
 if __name__ == "__main__":

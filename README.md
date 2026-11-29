@@ -1,6 +1,6 @@
 # DriveDistill - Feature-based offline VLM distillation (BDD100K)
 
-Pipeline: YOLOv11 + ByteTrack proposals -> Teacher (Qwen2.5-VL-72B) hidden states saved offline ->
+Pipeline: YOLOv11 + ByteTrack proposals -> Teacher (Qwen3-VL-32B-Instruct) hidden states saved offline ->
 4-bit Student (Qwen2.5-VL-3B) + LoRA trained with MSE feature alignment -> offline `eval.py`.
 
 ```
@@ -15,8 +15,8 @@ config.py / common.py  shared settings / helpers          AMBIGUITIES.md  open q
 1. `pip install -r requirements.txt` (Python 3.10-3.12 recommended; use a venv)
 2. `python prepare_data.py --videos_dir ... --labels_dir ...`
 3. `python extract_teacher.py --model ...`  (big GPU)
-4. `python train_distill.py`  (Colab T4)
-5. `python eval.py --base_model <local student dir> --adapter student_adapter`
+4. `python train_distill.py`  (any >=12 GB NVIDIA GPU; run here on an L40)
+5. `HF_HUB_OFFLINE=1 python eval.py --base_model <local Qwen2.5-VL-3B-Instruct snapshot dir> --adapter student_adapter`
 
 ## Submission (Google Classroom)
 - All `.py` files + `requirements.txt` + `README.md` + `AMBIGUITIES.md`
@@ -36,3 +36,17 @@ python extract_teacher.py --load_4bit --bs_gen 32 --bs_feat 4   # Qwen3-VL-32B t
 zip -r teacher_out.zip teacher_out                    # bring this back to the training machine
 ```
 Dataset frames/labels are NOT stored in this repo (BDD100K licence: non-commercial research use).
+
+## Results (150 test images, videos 71-100, fully offline)
+| Metric | Value |
+|---|---|
+| Student loaded params | 3,761,995,776 logical (2,041,397,248 4-bit packed elements) |
+| Student memory footprint | 2.377 GB (4-bit NF4 + LoRA) |
+| LoRA adapter on disk | 29.5 MB |
+| Vehicle mAP@[.5:.95] / mAP@.5 (student) | 0.1087 / 0.1952 |
+| Vehicle mAP@[.5:.95] (teacher / YOLO-only) | 0.1254 / 0.1835 |
+| Spatial query BLEU / ROUGE-L vs teacher | 0.3817 / 0.4523 (drop 0.6183 / 0.5477) |
+| Describe query BLEU / ROUGE-L vs teacher | 0.3030 / 0.4043 |
+| **Final score** | 66.8 / 2.377 = 28.10 x (0.6 x 0.1087 + 0.4 x 0.3817) = **6.124** |
+
+Training: 3 epochs x 1050 items, 393 optimiser steps, feature MSE 2.00 -> ~0.28; all answer tokens matched the teacher's exactly (no resampling needed). Full logs in `logs/train.log`, `logs/eval.log`.

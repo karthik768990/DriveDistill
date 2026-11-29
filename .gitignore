@@ -23,6 +23,8 @@ Thumbs.db
 
 # Pipeline outputs and downloaded ML artifacts (do not push to GitHub)
 data/
+raw/
+*.zip
 teacher_out/
 student_adapter/
 logs/

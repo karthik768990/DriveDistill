@@ -36,12 +36,13 @@ TRACKER = "bytetrack.yaml"       # ByteTrack
 
 # ---------------- models ----------------
 # Student = the PDF's example model (Qwen2.5-VL "3B"; ~3.75B params incl. vision tower, 3.09B LLM).
-# It shares the Qwen2.5-VL tokenizer with the 72B teacher, so answer tokens align 1:1.
+# Its tokenizer is close to (but not guaranteed identical with) the Qwen3-VL teacher's; train_distill.py
+# resamples teacher hidden states along the token axis whenever the answer token ids differ.
 STUDENT_ID = "Qwen/Qwen2.5-VL-3B-Instruct"
 # Teacher = Qwen3-VL-32B-Instruct (vision-language; the Ollama 'qwen3:32b' is text-only and cannot be used).
 TEACHER_ID = "Qwen/Qwen3-VL-32B-Instruct"
 TEACHER_PARAMS = 33.4e9
-TEACHER_SIZE_GB = TEACHER_PARAMS * 2 / 1e9  # bf16 weights -> ~146.8 GB (used in the score formula)
+TEACHER_SIZE_GB = TEACHER_PARAMS * 2 / 1e9  # bf16 weights -> 66.8 GB (used in the score formula)
 
 # Boxes in prompts/answers use a normalised 0-1000 grid (Qwen3-VL's native format); converted to pixels for mAP.
 COORD_SCALE = 1000
