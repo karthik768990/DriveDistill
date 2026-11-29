@@ -11,3 +11,6 @@ torchmetrics
 pycocotools
 sacrebleu
 rouge-score
+truststore
+remotezip
+requests

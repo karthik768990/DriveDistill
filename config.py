@@ -38,9 +38,13 @@ TRACKER = "bytetrack.yaml"       # ByteTrack
 # Student = the PDF's example model (Qwen2.5-VL "3B"; ~3.75B params incl. vision tower, 3.09B LLM).
 # It shares the Qwen2.5-VL tokenizer with the 72B teacher, so answer tokens align 1:1.
 STUDENT_ID = "Qwen/Qwen2.5-VL-3B-Instruct"
-TEACHER_ID = "Qwen/Qwen2.5-VL-72B-Instruct"
-TEACHER_PARAMS = 73.4e9                    # Qwen2.5-VL-72B
+# Teacher = Qwen3-VL-32B-Instruct (vision-language; the Ollama 'qwen3:32b' is text-only and cannot be used).
+TEACHER_ID = "Qwen/Qwen3-VL-32B-Instruct"
+TEACHER_PARAMS = 33.4e9
 TEACHER_SIZE_GB = TEACHER_PARAMS * 2 / 1e9  # bf16 weights -> ~146.8 GB (used in the score formula)
+
+# Boxes in prompts/answers use a normalised 0-1000 grid (Qwen3-VL's native format); converted to pixels for mAP.
+COORD_SCALE = 1000
 
 # ---------------- distillation ----------------
 LAYER_FRACS = [0.5, 1.0]   # relative depths at which hidden states are aligned
@@ -59,3 +63,9 @@ GRAD_ACCUM = 8
 W_FEAT = 1.0     # weight of the MSE feature-alignment loss (REQUIRED by the project)
 W_CE = 0.5       # weight of CE on teacher answer tokens (helps BLEU; set 0 for pure feature KD)
 SEED = 42
+
+
+def compute_dtype():
+    """bf16 on Ampere+ (e.g. RTX 4070), fp16 on T4 (Colab)."""
+    import torch
+    return torch.bfloat16 if torch.cuda.is_available() and torch.cuda.is_bf16_supported() else torch.float16

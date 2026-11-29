@@ -19,17 +19,18 @@ from PIL import Image
 from transformers import AutoModelForImageTextToText, AutoProcessor, BitsAndBytesConfig
 
 import config as C
-from common import build_queries, encode, load_json
+from common import build_queries, encode, load_json, load_manifest, setup_logging
 
 
 def main():
-    C.LOGS_DIR.mkdir(exist_ok=True)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s",
-                        handlers=[logging.FileHandler(C.LOGS_DIR / "train.log"), logging.StreamHandler()])
+    setup_logging("train.log")
+    if not C.TEACHER_ANSWERS.exists():
+        raise SystemExit("teacher_out/answers.json not found -> run extract_teacher.py (step 2) first.")
+    dt = C.compute_dtype()
     random.seed(C.SEED)
     torch.manual_seed(C.SEED)
 
-    manifest = [m for m in load_json(C.MANIFEST) if m["split"] == "train"]
+    manifest = [m for m in load_manifest() if m["split"] == "train"]
     assert all(C.TRAIN_RANGE[0] <= m["video_idx"] <= C.TRAIN_RANGE[1] for m in manifest)
     answers = load_json(C.TEACHER_ANSWERS)
     items = [(m, qn) for m in manifest for qn in build_queries(m)
@@ -37,9 +38,9 @@ def main():
     logging.info("train samples=%d, (sample,query) items=%d", len(manifest), len(items))
 
     bnb = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True,
-                             bnb_4bit_compute_dtype=torch.float16, llm_int8_skip_modules=["lm_head"])
+                             bnb_4bit_compute_dtype=dt, llm_int8_skip_modules=["lm_head"])
     model = AutoModelForImageTextToText.from_pretrained(C.STUDENT_ID, quantization_config=bnb,
-                                                        torch_dtype=torch.float16, device_map={"": 0})
+                                                        dtype=dt, device_map={"": 0})
     proc = AutoProcessor.from_pretrained(C.STUDENT_ID)
     model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
     model = get_peft_model(model, LoraConfig(r=C.LORA_R, lora_alpha=C.LORA_ALPHA, lora_dropout=C.LORA_DROPOUT,
@@ -62,7 +63,7 @@ def main():
     total_steps = C.EPOCHS * len(items) // C.GRAD_ACCUM
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=C.LR, total_steps=max(total_steps, 1),
                                                 pct_start=0.1, anneal_strategy="cos")
-    scaler = torch.cuda.amp.GradScaler()
+    scaler = torch.amp.GradScaler("cuda", enabled=(dt == torch.float16))
     step = 0
     model.train()
 
@@ -78,7 +79,7 @@ def main():
             T = ids.shape[1] - plen
             assert torch.equal(ids[0, plen:].cpu(), t["ids"].long()), "tokenisation mismatch student vs teacher"
 
-            with torch.autocast("cuda", dtype=torch.float16):
+            with torch.autocast("cuda", dtype=dt):
                 out = model(**inputs, output_hidden_states=True, use_cache=False)
             feat_loss = 0.0
             for j, si in enumerate(s_idx):

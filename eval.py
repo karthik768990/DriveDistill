@@ -23,7 +23,7 @@ from torchmetrics.detection.mean_ap import MeanAveragePrecision
 from transformers import AutoModelForImageTextToText, AutoProcessor, BitsAndBytesConfig
 
 import config as C
-from common import build_queries, encode, load_json, parse_detections, save_json
+from common import build_queries, encode, load_json, load_manifest, parse_detections, save_json, setup_logging
 
 
 def count_params(model):
@@ -42,9 +42,9 @@ def mean_ap(preds_by_sample, gts_by_sample):
         pr = preds_by_sample.get(sid, [])
         P.append({"boxes": torch.tensor([d["bbox"] for d in pr], dtype=torch.float32).reshape(-1, 4),
                   "scores": torch.tensor([d.get("score", 1.0) for d in pr], dtype=torch.float32),
-                  "labels": torch.tensor([C.VEHICLES.index(d["label"]) for d in pr], dtype=torch.int64)})
+                  "labels": torch.zeros(len(pr), dtype=torch.int64)})
         T.append({"boxes": torch.tensor([d["bbox"] for d in gt], dtype=torch.float32).reshape(-1, 4),
-                  "labels": torch.tensor([C.VEHICLES.index(d["label"]) for d in gt], dtype=torch.int64)})
+                  "labels": torch.zeros(len(gt), dtype=torch.int64)})   # GT has one merged "vehicle" class
     r = m(P, T)
     return float(r["map"]), float(r["map_50"])
 
@@ -72,12 +72,11 @@ def main():
     ap.add_argument("--demo_query", default=None, help='e.g. "Describe the position of the yellow taxi relative to the bus"')
     args = ap.parse_args()
 
-    C.LOGS_DIR.mkdir(exist_ok=True)
-    logging.basicConfig(level=logging.INFO, format="%(message)s",
-                        handlers=[logging.FileHandler(C.LOGS_DIR / "eval.log", mode="w"), logging.StreamHandler()])
+    setup_logging("eval.log", mode="w")
     log = logging.info
+    dt = C.compute_dtype()
 
-    test = [m for m in load_json(C.MANIFEST) if m["split"] == "test"]
+    test = [m for m in load_manifest() if m["split"] == "test"]
     assert all(C.TEST_RANGE[0] <= m["video_idx"] <= C.TEST_RANGE[1] for m in test)
     if args.limit:
         test = test[:args.limit]
@@ -85,9 +84,9 @@ def main():
 
     # ---------- load student ----------
     bnb = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True,
-                             bnb_4bit_compute_dtype=torch.float16, llm_int8_skip_modules=["lm_head"])
+                             bnb_4bit_compute_dtype=dt, llm_int8_skip_modules=["lm_head"])
     model = AutoModelForImageTextToText.from_pretrained(args.base_model, quantization_config=bnb,
-                                                        torch_dtype=torch.float16, device_map={"": 0},
+                                                        dtype=dt, device_map={"": 0},
                                                         local_files_only=True)
     model = PeftModel.from_pretrained(model, args.adapter, local_files_only=True).eval()
     proc = AutoProcessor.from_pretrained(args.base_model, local_files_only=True)

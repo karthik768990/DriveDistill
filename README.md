@@ -23,3 +23,16 @@ config.py / common.py  shared settings / helpers          AMBIGUITIES.md  open q
 - `student_adapter/` (adapter_model.safetensors + adapter_config.json, < 100 MB)
 - `logs/` : `prepare_data.log`, `teacher_extract.log`, `train.log`, `eval.log`, `eval_results.json`
 - `data/manifest.json` (split, proposals, GT) and `teacher_out/answers.json` (small); NOT the multi-GB `teacher_out/feats/`
+
+## Server quick start (teacher extraction on a 40 GB GPU)
+```bash
+git clone https://github.com/karthik768990/DriveDistill && cd DriveDistill
+python -m venv .venv && source .venv/bin/activate
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+pip install -r requirements.txt
+python fetch_data.py                                  # ~2 GB of BDD100K-MOT val sequences -> raw/bdd100k
+python prepare_data.py --videos_dir raw/bdd100k       # YOLOv11 + ByteTrack -> data/manifest.json (500 samples)
+python extract_teacher.py --load_4bit --bs_gen 32 --bs_feat 4   # Qwen3-VL-32B teacher -> teacher_out/
+zip -r teacher_out.zip teacher_out                    # bring this back to the training machine
+```
+Dataset frames/labels are NOT stored in this repo (BDD100K licence: non-commercial research use).
