@@ -1,9 +1,9 @@
-torch
+torch                     # tested: 2.11.0+cu128 (CUDA GPU required for 4-bit)
 torchvision
-transformers>=4.49
-accelerate
-peft
-bitsandbytes
+transformers>=5.0          # tested: 5.24.1
+accelerate                # tested: 1.16.0
+peft>=0.17               # tested: 0.22.0
+bitsandbytes>=0.45        # tested: 0.50.2
 ultralytics
 opencv-python
 pillow
